@@ -39,6 +39,9 @@ var wheels := []           # {node, spin, front, side}
 var head_lights := []
 var head_mat: StandardMaterial3D
 var tail_mat: StandardMaterial3D
+var tail_inner: StandardMaterial3D
+var lens_mat: ShaderMaterial
+var region_mats := {}
 var rim_mat: StandardMaterial3D
 var cal_mat: StandardMaterial3D
 var flare_mat: Material
@@ -79,15 +82,42 @@ func _materials() -> void:
 	glass = Mats.glass_material()
 	head_mat = Mats.std(Color("e8eef6"), 0.1, 0.0)
 	head_mat.emission_enabled = true
-	tail_mat = Mats.std(Color("5a0a0a"), 0.15, 0.0)
+	tail_mat = Mats.std(Color(0.55, 0.02, 0.02, 0.62), 0.04, 0.0)
+	tail_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	tail_mat.emission_enabled = true
 	tail_mat.emission = Color("ff1a14")
+	tail_mat.clearcoat_enabled = true
+	tail_inner = Mats.std(Color("2a0303"), 0.3, 0.2)
+	tail_inner.emission_enabled = true
+	tail_inner.emission = Color("ff0a04")
+	tail_inner.emission_texture = Mats.led_stripes()
+	tail_inner.uv1_scale = Vector3(1, 1, 1)
+	var modes := {CarBody.HEAD_LENS: 1, CarBody.TAIL_LENS: 2, CarBody.GRILLE: 3, CarBody.INTAKE: 3}
+	for slot in modes:
+		var rm := Mats.lens_paint_material(modes[slot])
+		for reg in spec.regions:
+			if reg.slot == slot:
+				var sh: Array = reg.shape
+				rm.set_shader_parameter("shape", Vector4(sh[0], sh[1], sh[2], sh[3]))
+				rm.set_shader_parameter("shape_r", reg.r)
+				rm.set_shader_parameter("shape_slant", reg.slant)
+		region_mats[slot] = rm
+	lens_mat = Mats.glass_material()
+	lens_mat.set_shader_parameter("tint", 0.04)
+	lens_mat.set_shader_parameter("color", Color(0.6, 0.62, 0.65))
 	rim_mat = Mats.std(Color.WHITE, 0.2, 0.9)
 	cal_mat = Mats.std(Color.WHITE, 0.35, 0.2)
 	cal_mat.clearcoat_enabled = true
 	update_materials()
 
 func update_materials() -> void:
+	_update_paint(paint)
+	for k in region_mats:
+		_update_paint(region_mats[k])
+		region_mats[k].set_shader_parameter("tail_glow", 0.9 if cfg.lights_on else 0.1)
+	_update_rest()
+
+func _update_paint(paint: ShaderMaterial) -> void:
 	var f: Dictionary = FINISHES.get(cfg.finish, FINISHES["Gloss"])
 	var c := Color(cfg.paint_color)
 	if cfg.finish == "Candy":
@@ -106,12 +136,25 @@ func update_materials() -> void:
 	paint.set_shader_parameter("belt_y", body.belt_y(0.0) if body else 0.95)
 	paint.set_shader_parameter("car_len", spec.length)
 	paint.set_shader_parameter("door_x", (spec.cabin.ws_base + spec.cabin.b_pillar) * 0.5 - 0.05)
+	var cab: Dictionary = spec.cabin
+	var wx: Array = body.wheel_xs() if body else [1.3, -1.3]
+	paint.set_shader_parameter("gap_door_f", cab.ws_base - 0.04)
+	paint.set_shader_parameter("gap_door_r", cab.b_pillar - 0.02)
+	paint.set_shader_parameter("gap_hood_x", cab.ws_base + 0.07)
+	paint.set_shader_parameter("gap_trunk_x", cab.rw_base - 0.06)
+	paint.set_shader_parameter("gap_hood_z", 0.70)
+	paint.set_shader_parameter("gap_bumper_f", wx[0] + spec.wheel_r + 0.12)
+	paint.set_shader_parameter("gap_bumper_r", wx[1] - spec.wheel_r - 0.12)
+	paint.set_shader_parameter("rocker_y", body.bottom_y(0.0) + (body.belt_y(0.0) - body.bottom_y(0.0)) * 0.15 if body else 0.3)
 	paint.set_shader_parameter("door_y", (body.belt_y(0.2) + body.bottom_y(0.2)) * 0.5 if body else 0.62)
+
+func _update_rest() -> void:
 	glass.set_shader_parameter("tint", 0.42 + float(cfg.window_tint) / 100.0 * 0.55)
 	var tint: Color = HEAD_TINTS.get(cfg.head_tint, Color.WHITE)
 	head_mat.emission = tint
 	head_mat.emission_energy_multiplier = 3.5 if cfg.lights_on else 0.0
-	tail_mat.emission_energy_multiplier = 2.2 if cfg.lights_on else 0.35
+	tail_mat.emission_energy_multiplier = 0.6 if cfg.lights_on else 0.08
+	tail_inner.emission_energy_multiplier = 1.6 if cfg.lights_on else 0.2
 	for l in head_lights:
 		l.visible = cfg.lights_on
 		l.light_color = tint
@@ -122,11 +165,28 @@ func update_materials() -> void:
 
 func _shell() -> void:
 	var m := body.build_shell()
-	Geo.add(chassis, m[0], paint)
-	var gl := Geo.add(chassis, m[1], glass)
-	gl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	Geo.add(chassis, m[2], Mats.get_mat("trim"))
+	var mats := [paint, glass, Mats.get_mat("trim"), region_mats[CarBody.HEAD_LENS], region_mats[CarBody.TAIL_LENS], region_mats[CarBody.GRILLE], Mats.get_mat("floor_dark"), region_mats[CarBody.INTAKE]]
+	for k in m.size():
+		var mi := Geo.add(chassis, m[k], mats[k])
+		if k == CarBody.GLASS or k == CarBody.HEAD_LENS or k == CarBody.TAIL_LENS:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	Geo.add(chassis, body.build_interior(), Mats.get_mat("interior"))
+	_arch_lips()
+
+func _arch_lips() -> void:
+	var wr: float = spec.wheel_r + 0.05
+	for xw in body.wheel_xs():
+		for sd in [-1.0, 1.0]:
+			var pts := []
+			var nrm := []
+			for k in 33:
+				var a := PI * 0.02 + (PI * 0.96) * k / 32.0
+				var x: float = xw + cos(a) * wr
+				var y: float = spec.wheel_r + sin(a) * wr
+				var z := body.side_z(x, y + 0.012)
+				pts.append(Vector3(x, y + 0.006, sd * (z - 0.012)))
+				nrm.append(Vector3(cos(a) * 0.15, sin(a) * 0.15, sd).normalized())
+			Geo.add(chassis, Geo.band(pts, nrm, 0.022, 0.014), paint)
 
 func _glass_trim() -> void:
 	var c: Dictionary = spec.cabin
@@ -139,104 +199,70 @@ func _glass_trim() -> void:
 	# cowl panel
 	Geo.box(chassis, Vector3(0.06, 0.008, body.side_z(wx, body.belt_y(wx) - 0.02) * 1.7), Mats.get_mat("plastic"), Vector3(wx + 0.04, wy - 0.006, 0))
 
-# ---------- lights ----------
+# ---------- lights (flush with the body, behind real lenses) ----------
 
 func _lights() -> void:
 	var L: float = spec.length
-	var style: String = spec.head
-	var hy := body.belt_y(L / 2.0 - 0.25) - 0.11
+	# headlights: clear lens on the body surface, chrome reflector bowl behind it
+	Geo.add(chassis, body.build_inset(CarBody.HEAD_LENS, 0.045), Mats.get_mat("reflector"))
+	Geo.add(chassis, body.build_inset(CarBody.HEAD_LENS, 0.075), Mats.get_mat("trim"))
 	for sd in [-1.0, 1.0]:
-		var hz: float = sd * (body.side_z(L / 2.0 - 0.25, hy) - (0.3 if style == "slim" else 0.25))
-		var hx := body.front_x(hy, hz)
-		var g := Node3D.new()
-		g.position = Vector3(hx - 0.02, hy, hz)
-		g.rotation.y = -sd * 0.22
-		chassis.add_child(g)
-		if style == "slim":
-			Geo.box(g, Vector3(0.12, 0.125, 0.46), Mats.get_mat("trim"))
-			Geo.box(g, Vector3(0.02, 0.11, 0.44), Mats.get_mat("reflector"), Vector3(0.05, 0, 0))
-			for k in 2:
-				var lz: float = (0.1 - k * 0.18) * sd
-				Geo.cyl(g, 0.045, 0.045, 0.03, head_mat, Vector3(0.065, 0.0, lz), Vector3(0, 0, PI / 2), 24)
-				Geo.torus(g, 0.052, 0.007, Mats.get_mat("chrome"), Vector3(0.065, 0.0, lz), Vector3(0, 0, PI / 2), 24)
-			Geo.box(g, Vector3(0.012, 0.014, 0.42), head_mat, Vector3(0.068, -0.05, 0))
-			Geo.box(g, Vector3(0.02, 0.13, 0.47), Mats.get_mat("lens"), Vector3(0.08, 0, 0))
-			Geo.box(g, Vector3(0.03, 0.035, 0.1), Mats.get_mat("amber"), Vector3(0.04, 0.0, sd * 0.26))
-		elif style == "twin":
-			Geo.box(g, Vector3(0.1, 0.12, 0.38), Mats.get_mat("trim"))
-			for k in 2:
-				var lz: float = (0.1 - k * 0.19) * sd
-				var rr := 0.05 - k * 0.006
-				Geo.cyl(g, rr, rr, 0.03, head_mat, Vector3(0.055, 0.0, lz), Vector3(0, 0, PI / 2), 28)
-				Geo.torus(g, rr + 0.008, 0.006, head_mat, Vector3(0.06, 0.0, lz), Vector3(0, 0, PI / 2), 28)  # halo ring
-				Geo.cyl(g, rr + 0.02, rr + 0.02, 0.02, Mats.get_mat("reflector"), Vector3(0.045, 0.0, lz), Vector3(0, 0, PI / 2), 28)
-			Geo.box(g, Vector3(0.02, 0.125, 0.39), Mats.get_mat("lens"), Vector3(0.07, 0, 0))
-		else:  # round
-			Geo.cyl(g, 0.105, 0.105, 0.06, Mats.get_mat("trim"), Vector3(0.0, 0.0, 0.0), Vector3(0, 0, PI / 2), 36)
-			Geo.cyl(g, 0.088, 0.088, 0.02, Mats.get_mat("reflector"), Vector3(0.025, 0.0, 0.0), Vector3(0, 0, PI / 2), 36)
-			Geo.cyl(g, 0.04, 0.04, 0.03, head_mat, Vector3(0.035, 0.0, 0.0), Vector3(0, 0, PI / 2), 24)
-			Geo.torus(g, 0.1, 0.012, Mats.get_mat("chrome"), Vector3(0.04, 0.0, 0.0), Vector3(0, 0, PI / 2), 36)
-			Geo.sphere(g, 0.092, Mats.get_mat("lens"), Vector3(0.03, 0, 0), Vector3(0.3, 1, 1))
+		var rc := body.region_center(CarBody.HEAD_LENS, sd)
+		if rc.is_empty():
+			continue
+		var c: Vector3 = rc[0]
+		var n: Vector3 = rc[1]
+		var lo: Vector3 = rc[2]
+		var hi: Vector3 = rc[3]
+		var zin: float = minf(abs(lo.z), abs(hi.z))
+		var zout: float = maxf(abs(lo.z), abs(hi.z))
+		# two projectors and an LED strip, placed just behind the lens
+		for k in 2:
+			var z: float = sd * lerp(zin + 0.08, zout - 0.12, float(k))
+			var y: float = (lo.y + hi.y) * 0.5 + 0.008
+			var x := body.front_x(y, z) - 0.05
+			var g := Node3D.new()
+			g.position = Vector3(x, y, z)
+			g.rotation.y = -sd * 0.25 * k
+			chassis.add_child(g)
+			Geo.cyl(g, 0.042, 0.048, 0.05, Mats.get_mat("trim"), Vector3(-0.01, 0, 0), Vector3(0, 0, PI / 2), 28)
+			Geo.sphere(g, 0.034, head_mat, Vector3(0.018, 0, 0), Vector3(0.55, 1, 1))
+			Geo.torus(g, 0.043, 0.005, Mats.get_mat("chrome"), Vector3(0.016, 0, 0), Vector3(0, 0, PI / 2), 28)
+		var ly: float = lo.y + 0.018
+		var steps := 10
+		for k in steps:
+			var z0: float = sd * lerp(zin + 0.02, zout - 0.05, float(k) / steps)
+			var z1: float = sd * lerp(zin + 0.02, zout - 0.05, float(k + 1) / steps)
+			var x0 := body.front_x(ly, z0) - 0.025
+			var x1 := body.front_x(ly, z1) - 0.025
+			Geo.tube(chassis, Vector3(x0, ly, z0), Vector3(x1, ly, z1), 0.006, head_mat, 6)
 		var sp := SpotLight3D.new()
-		sp.position = Vector3(hx + 0.05, hy, hz)
+		sp.position = Vector3(c.x + 0.05, c.y, c.z)
 		sp.rotation = Vector3(0, PI / 2 + sd * 0.05, 0)
 		sp.rotate_object_local(Vector3.RIGHT, -0.08)
 		sp.spot_range = 16.0
 		sp.spot_angle = 32.0
 		sp.spot_attenuation = 1.2
 		sp.light_energy = 6.0
-		sp.light_volumetric_fog_energy = 0.5
 		chassis.add_child(sp)
 		head_lights.append(sp)
+		# amber indicator under the corner
+		var iy: float = lo.y - 0.04
+		var iz: float = sd * (zout - 0.06)
+		Geo.box(chassis, Vector3(0.03, 0.025, 0.12), Mats.get_mat("amber"), Vector3(body.front_x(iy, iz) - 0.008, iy, iz)).rotation.y = -sd * 0.5
 	_grille()
 	_tail_lights()
 
 func _grille() -> void:
 	var L: float = spec.length
-	var gy := body.belt_y(L / 2.0 - 0.25) - 0.12
-	var gx := body.front_x(gy, 0.0)
-	var gw := 0.5 if spec.head != "round" else 0.95
-	var gh := 0.11 if spec.head != "round" else 0.18
-	var g := Node3D.new()
-	g.position = Vector3(gx - 0.012, gy - (0.0 if spec.head != "round" else 0.02), 0)
-	chassis.add_child(g)
-	var col: Material = Mats.get_mat("chrome") if cfg.grille == "Chrome" else (paint if cfg.grille == "Body colour" else Mats.get_mat("gloss_black"))
-	Geo.box(g, Vector3(0.05, gh + 0.02, gw + 0.02), col)
-	Geo.box(g, Vector3(0.05, gh, gw), Mats.get_mat("floor_dark"), Vector3(0.006, 0, 0))
-	if spec.grille == "mesh":
-		for k in 12:
-			Geo.box(g, Vector3(0.01, gh, 0.008), Mats.get_mat("plastic"), Vector3(0.03, 0, -gw / 2 + (k + 0.5) * gw / 12))
-		for k in 5:
-			Geo.box(g, Vector3(0.012, 0.008, gw), Mats.get_mat("plastic"), Vector3(0.032, -gh / 2 + (k + 0.5) * gh / 5, 0))
-	else:
-		for k in 4:
-			Geo.box(g, Vector3(0.012, 0.012, gw), col if cfg.grille != "Black" else Mats.get_mat("plastic"), Vector3(0.03, -gh / 2 + (k + 0.5) * gh / 4, 0))
-	if spec.head == "round" and cfg.front_bumper == "Stock":
-		var by := body.bottom_y(L / 2.0 - 0.1) + 0.17
-		_chrome_bar(by, true)
-	# lower intake
-	var iy := body.bottom_y(L / 2.0 - 0.1) + 0.08
-	var ix := body.front_x(iy, 0.0)
-	Geo.box(chassis, Vector3(0.05, 0.1, 0.8), Mats.get_mat("floor_dark"), Vector3(ix - 0.02, iy, 0))
-	for k in 3:
-		Geo.box(chassis, Vector3(0.012, 0.01, 0.78), Mats.get_mat("plastic"), Vector3(ix + 0.006, iy - 0.03 + k * 0.03, 0))
-	# front plate
-	var py := iy + 0.1
-	var px := body.front_x(py, 0.0)
-	_plate(Vector3(px + 0.005, py, 0), 1.0)
-
-func _chrome_bar(y: float, front: bool) -> void:
-	# a wrap-around chrome bumper that follows the body outline
-	var pts := []
-	var nrm := []
-	var L: float = spec.length
-	for k in 31:
-		var t := float(k) / 30.0
-		var z := (t - 0.5) * 2.0 * (body.side_z(L / 2.0 - 0.3, y) - 0.02)
-		var x := (body.front_x(y, z) + 0.015) if front else (body.rear_x(y, z) - 0.015)
-		pts.append(Vector3(x, y, z))
-		nrm.append(Vector3(1.0 if front else -1.0, 0, z * 0.6).normalized())
-	Geo.add(chassis, Geo.band(pts, nrm, 0.07, 0.04), Mats.get_mat("chrome"))
+	Geo.add(chassis, body.build_inset(CarBody.GRILLE, 0.05), Mats.get_mat("floor_dark"))
+	Geo.add(chassis, body.build_inset(CarBody.INTAKE, 0.05), Mats.get_mat("floor_dark"))
+	# emblem
+	var ey := 0.575
+	Geo.cyl(chassis, 0.035, 0.035, 0.01, Mats.get_mat("chrome"), Vector3(body.front_x(ey, 0.0) - 0.005, ey, 0), Vector3(0, 0, PI / 2), 24)
+	# front plate on the bumper
+	var py := 0.47
+	_plate(Vector3(body.front_x(py, 0.0) + 0.004, py, 0), 1.0)
 
 func _plate(pos: Vector3, facing: float) -> void:
 	var p := Node3D.new()
@@ -258,40 +284,36 @@ func _plate(pos: Vector3, facing: float) -> void:
 
 func _tail_lights() -> void:
 	var L: float = spec.length
-	var ty := body.belt_y(-L / 2.0 + 0.2) - 0.1
-	var style: String = spec.tail
+	# red lens on the surface, LED strips and a dark housing behind it
+	Geo.add(chassis, body.build_inset(CarBody.TAIL_LENS, 0.03), tail_inner)
+	Geo.add(chassis, body.build_inset(CarBody.TAIL_LENS, 0.05), Mats.get_mat("trim"))
 	for sd in [-1.0, 1.0]:
-		var tz: float = sd * (body.side_z(-L / 2.0 + 0.2, ty) - 0.3)
-		var tx := body.rear_x(ty, tz)
-		var g := Node3D.new()
-		g.position = Vector3(tx + 0.02, ty, tz)
-		g.rotation.y = sd * 0.15
-		chassis.add_child(g)
-		if style == "bar":
-			Geo.box(g, Vector3(0.05, 0.085, 0.5), Mats.get_mat("trim"))
-			Geo.box(g, Vector3(0.02, 0.06, 0.46), tail_mat, Vector3(-0.022, 0, 0))
-			for k in 6:
-				Geo.box(g, Vector3(0.022, 0.005, 0.46), Mats.get_mat("trim"), Vector3(-0.026, -0.025 + k * 0.01, 0))
-			Geo.box(g, Vector3(0.02, 0.03, 0.08), Mats.get_mat("reverse"), Vector3(-0.022, 0, -sd * 0.18))
-		elif style == "wrap":
-			Geo.box(g, Vector3(0.05, 0.12, 0.42), Mats.get_mat("trim"))
-			Geo.box(g, Vector3(0.02, 0.1, 0.25), tail_mat, Vector3(-0.022, 0.0, sd * 0.07))
-			Geo.box(g, Vector3(0.02, 0.045, 0.14), tail_mat, Vector3(-0.022, 0.025, -sd * 0.13))
-			Geo.box(g, Vector3(0.02, 0.04, 0.14), Mats.get_mat("reverse"), Vector3(-0.022, -0.03, -sd * 0.13))
-		else:
-			Geo.box(g, Vector3(0.05, 0.13, 0.5), Mats.get_mat("chrome"))
-			Geo.box(g, Vector3(0.02, 0.11, 0.48), tail_mat, Vector3(-0.022, 0, 0))
-			for k in 3:
-				Geo.box(g, Vector3(0.024, 0.11, 0.012), Mats.get_mat("chrome"), Vector3(-0.025, 0, -0.16 + k * 0.16))
-		Geo.box(g, Vector3(0.02, 0.1 if style != "bar" else 0.09, 0.52), Mats.get_mat("lens"), Vector3(-0.035, 0, 0))
-	if style == "wide" and cfg.rear_bumper == "Stock":
-		_chrome_bar(body.bottom_y(-L / 2.0 + 0.1) + 0.15, false)
-	if style == "bar":
-		var cx := body.rear_x(ty, 0.0)
-		Geo.box(chassis, Vector3(0.03, 0.04, 0.5), tail_mat, Vector3(cx - 0.008, ty, 0))
-	# rear plate
-	var py := ty - 0.17
-	_plate(Vector3(body.rear_x(py, 0.0) - 0.008, py, 0), -1.0)
+		var rc := body.region_center(CarBody.TAIL_LENS, sd)
+		if rc.is_empty():
+			continue
+		var lo: Vector3 = rc[2]
+		var hi: Vector3 = rc[3]
+		var zin: float = minf(abs(lo.z), abs(hi.z))
+		var zout: float = maxf(abs(lo.z), abs(hi.z))
+		# reverse light segment
+		var ry: float = (lo.y + hi.y) * 0.5
+		var rz: float = sd * (zin + 0.08)
+		Geo.box(chassis, Vector3(0.012, (hi.y - lo.y) * 0.6, 0.09), Mats.get_mat("reverse"), Vector3(body.rear_x(ry, rz) + 0.022, ry, rz))
+	# rear plate and badge
+	var py := 0.62
+	_plate(Vector3(body.rear_x(py, 0.0) - 0.006, py, 0), -1.0)
+	var by := 0.8
+	var bl := Label3D.new()
+	bl.text = "KAIZEN"
+	bl.font_size = 48
+	bl.pixel_size = 0.0012
+	bl.modulate = Color(0.85, 0.86, 0.88)
+	bl.outline_size = 0
+	bl.shaded = true
+	bl.position = Vector3(body.rear_x(by, 0.0) - 0.004, by - 0.06, 0.0)
+	bl.rotation.y = -PI / 2
+	bl.layers = Geo.CAR_LAYER
+	chassis.add_child(bl)
 
 # ---------- side details ----------
 

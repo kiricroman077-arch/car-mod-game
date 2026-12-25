@@ -4,7 +4,7 @@ extends RefCounted
 ## (x: rear = negative, front = positive; heights from the ground).
 
 static func all() -> Array:
-	return [kaizen(), brenner(), stallworth()]
+	return [kaizen()]
 
 ## 90s Japanese twin-turbo coupe: boxy, sharp, long cabin
 static func kaizen() -> Dictionary:
@@ -19,7 +19,13 @@ static func kaizen() -> Dictionary:
 		"hwt": [[-2.29, 0.62], [-1.6, 0.74], [-1.0, 0.665], [-0.5, 0.645], [0.3, 0.66], [0.92, 0.79], [2.29, 0.70]],
 		"cabin": {"ws_base": 0.92, "ws_top": 0.2, "roof_end": -0.95, "rw_base": -1.55, "b_pillar": -0.42, "a_pillar": 0.07, "c_pillar": 0.16},
 		"head": "slim", "tail": "bar", "grille": "slats", "paint": "#c41e24",
-	}
+		# flush regions cut into the body surface: [x0, x1, y0, y1, |z|0, |z|1]
+		"regions": [
+			{"slot": 3, "box": [1.95, 2.4, 0.63, 0.80, 0.34, 0.97], "shape": [0.712, 0.655, 0.038, 0.215], "r": 0.03, "slant": -0.06},   # headlights
+			{"slot": 5, "box": [2.1, 2.4, 0.49, 0.665, 0.0, 0.42], "shape": [0.575, 0.0, 0.052, 0.33], "r": 0.025, "slant": 0.0},        # grille
+			{"slot": 7, "box": [2.05, 2.4, 0.27, 0.45, 0.0, 0.66], "shape": [0.36, 0.0, 0.055, 0.56], "r": 0.045, "slant": 0.0},         # lower intake
+			{"slot": 4, "box": [-2.4, -2.08, 0.72, 0.895, 0.10, 0.97], "shape": [0.805, 0.56, 0.044, 0.34], "r": 0.02, "slant": -0.02},  # tail lights
+		],	}
 
 ## German sport saloon: compact, notchback, boxed arches
 static func brenner() -> Dictionary:

@@ -337,6 +337,7 @@ func _build_ui() -> void:
 	root.add_child(head)
 	var prev := Button.new()
 	prev.text = "<"
+	prev.visible = cars.size() > 1
 	prev.pressed.connect(func(): _switch_car(-1))
 	head.add_child(prev)
 	var names := VBoxContainer.new()
@@ -352,6 +353,7 @@ func _build_ui() -> void:
 	names.add_child(car_sub)
 	var next := Button.new()
 	next.text = ">"
+	next.visible = cars.size() > 1
 	next.pressed.connect(func(): _switch_car(1))
 	head.add_child(next)
 

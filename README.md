@@ -1,10 +1,7 @@
 # Car Mod Garage
 
-A garage tech demo for deep car customisation, made in Godot 4. Three original cars, all built from code:
-
-- **Kaizen RS**: 90s twin-turbo coupe
-- **Brenner S3**: German sport saloon
-- **Stallworth V8**: retro muscle fastback
+A garage tech demo for deep car customisation, made in Godot 4, with one original car built entirely from code:
+the **Kaizen RS**, a 90s twin-turbo coupe.
 
 ## Download
 **Actions** tab → newest run → **CarModGarage-Windows** at the bottom → unzip → run `CarModGarage.exe`.
