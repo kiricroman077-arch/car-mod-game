@@ -256,7 +256,7 @@ static func build(parent: Node3D) -> Dictionary:
 	probe.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
 	room.add_child(probe)
 
-	return {"env": env, "lights": lights, "lamp": lamp}
+	return {"env": env, "lights": lights, "lamp": lamp, "probe": probe}
 
 # ---------- helpers ----------
 

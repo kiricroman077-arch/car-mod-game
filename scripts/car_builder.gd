@@ -72,6 +72,10 @@ func build(car_spec: Dictionary, config: Dictionary) -> Node3D:
 	_interior()
 	_underglow()
 	_wheels()
+	# merge thousands of small parts into a few meshes (big speed-up)
+	Geo.merge_static(chassis)
+	for w in wheels:
+		Geo.merge_static(w.face)
 	apply_stance()
 	return root
 

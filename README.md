@@ -22,6 +22,7 @@ The game scales and centres the car automatically, then:
 ## Controls
 - Left/right drag: orbit · Wheel: zoom · Middle drag: pan
 - F11: fullscreen · F12: screenshot (saved to your Pictures folder)
+- **Graphics** button (bottom of the menu): Low / Medium / High / Ultra. Use Low if it runs slow.
 - Builds save automatically.
 
 ## Mods

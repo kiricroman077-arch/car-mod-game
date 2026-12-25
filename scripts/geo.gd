@@ -166,3 +166,52 @@ static func band(points: Array, normals: Array, width: float, thick: float) -> A
 					st.set_normal(nrm)
 					st.add_vertex(v)
 	return st.commit()
+
+
+## Merge all the small static meshes under `root` into one mesh per material (far fewer draw calls)
+static func merge_static(root: Node3D) -> void:
+	var groups := {}
+	var originals := []
+	_gather(root, root, Transform3D.IDENTITY, groups, originals, true)
+	for key in groups:
+		var g: Dictionary = groups[key]
+		var st := SurfaceTool.new()
+		for item in g.items:
+			st.append_from(item[0], item[1], item[2])
+		var mi := MeshInstance3D.new()
+		mi.mesh = st.commit()
+		mi.material_override = g.mat
+		mi.cast_shadow = g.shadow
+		mi.layers = CAR_LAYER
+		root.add_child(mi)
+	for o in originals:
+		o.get_parent().remove_child(o)
+		o.free()
+
+static func _gather(n: Node, root: Node3D, xf: Transform3D, groups: Dictionary, originals: Array, is_root: bool) -> void:
+	for c in n.get_children():
+		var cx := xf
+		if c is Node3D:
+			cx = xf * (c as Node3D).transform
+		if c is MeshInstance3D:
+			var mi: MeshInstance3D = c
+			if mi.mesh != null and mi.material_override != null and mi.visible:
+				for s in mi.mesh.get_surface_count():
+					var fmt := (mi.mesh as ArrayMesh).surface_get_format(s) & 0xFF if mi.mesh is ArrayMesh else -1
+					var key := "%d_%d_%d" % [mi.material_override.get_instance_id(), int(mi.cast_shadow), fmt]
+					if not groups.has(key):
+						groups[key] = {"mat": mi.material_override, "shadow": mi.cast_shadow, "items": []}
+					groups[key].items.append([mi.mesh, s, cx])
+				if mi.get_child_count() == 0:
+					originals.append(mi)
+					continue
+		if c is Node3D and not (c is MeshInstance3D) and not (c is Light3D) and not (c is Label3D):
+			_gather(c, root, cx, groups, originals, false)
+			if _only_meshes(c):
+				originals.append(c)
+
+static func _only_meshes(n: Node) -> bool:
+	for c in n.get_children():
+		if not (c is MeshInstance3D) and not (_only_meshes(c) and c is Node3D and not (c is Light3D) and not (c is Label3D)):
+			return false
+	return true

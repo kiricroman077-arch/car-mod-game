@@ -128,8 +128,13 @@ var car_next: Button
 var shot_path := ""
 var shot_frames := 0
 
+const QUALITY := ["Low", "Medium", "High", "Ultra"]
+var quality := 1
+var garage: Dictionary
+var quality_btn: Button
+
 func _ready() -> void:
-	Garage.build(self)
+	garage = Garage.build(self)
 	turntable = Node3D.new()
 	add_child(turntable)
 	cam = Camera3D.new()
@@ -147,6 +152,7 @@ func _ready() -> void:
 	_load()
 	_parse_args()
 	_build_ui()
+	apply_quality()
 	if cars.size() < 2:
 		car_prev.visible = false
 		car_next.visible = false
@@ -429,13 +435,19 @@ func _build_ui() -> void:
 	spin_b.text = "Turntable"
 	spin_b.toggled.connect(func(on): spin = on)
 	bottom.add_child(spin_b)
+	quality_btn = Button.new()
+	quality_btn.pressed.connect(func():
+		quality = (quality + 1) % QUALITY.size()
+		apply_quality()
+		_save_later())
+	bottom.add_child(quality_btn)
 	var reset := Button.new()
 	reset.text = "Reset car"
 	reset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	reset.pressed.connect(_reset_car)
 	bottom.add_child(reset)
 	var hint := Label.new()
-	hint.text = "Drag: orbit · Wheel: zoom · Middle-drag: pan · F11: fullscreen · F12: screenshot"
+	hint.text = "Drag: orbit · Wheel: zoom · Middle-drag: pan · F11: fullscreen · F12: screenshot · Graphics button: change quality if it runs slow"
 	hint.add_theme_color_override("font_color", Color("8a8880"))
 	hint.add_theme_font_size_override("font_size", 13)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD
@@ -482,6 +494,29 @@ func _build_categories() -> void:
 		b.pressed.connect(_select_category.bind(i))
 		cat_grid.add_child(b)
 		cat_buttons[i] = b
+
+func apply_quality() -> void:
+	var env: Environment = garage.env
+	var vp := get_viewport()
+	env.ssao_enabled = quality >= 1
+	env.ssil_enabled = quality >= 3
+	env.ssr_enabled = quality >= 2
+	env.ssr_max_steps = 48 if quality == 2 else 96
+	env.volumetric_fog_enabled = quality >= 3
+	env.glow_enabled = true
+	vp.msaa_3d = Viewport.MSAA_DISABLED if quality < 2 else (Viewport.MSAA_2X if quality == 2 else Viewport.MSAA_4X)
+	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+	vp.scaling_3d_scale = 0.6 if quality == 0 else (0.85 if quality == 1 else 1.0)
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if quality < 2 else Viewport.SCALING_3D_MODE_BILINEAR
+	vp.positional_shadow_atlas_size = 2048 if quality < 2 else 4096
+	var lights: Array = garage.lights
+	for i in lights.size():
+		var l: Light3D = lights[i]
+		if l is SpotLight3D:
+			var is_key := i == lights.size() - 2
+			l.shadow_enabled = is_key or (quality >= 3 and i < 4) or (quality == 2 and i < 2)
+	if quality_btn:
+		quality_btn.text = "Graphics: " + QUALITY[quality]
 
 func _select_category(i: int) -> void:
 	if not i in _visible_categories():
@@ -624,7 +659,7 @@ func _save_later() -> void:
 func _save() -> void:
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"car": car_index, "configs": configs}))
+		f.store_string(JSON.stringify({"car": car_index, "configs": configs, "quality": quality}))
 
 func _load() -> void:
 	if not FileAccess.file_exists(SAVE_PATH):
@@ -633,6 +668,7 @@ func _load() -> void:
 	if typeof(data) != TYPE_DICTIONARY:
 		return
 	car_index = clampi(int(data.get("car", 0)), 0, cars.size() - 1)
+	quality = clampi(int(data.get("quality", 1)), 0, 3)
 	var saved: Dictionary = data.get("configs", {})
 	for id in saved:
 		if configs.has(id):

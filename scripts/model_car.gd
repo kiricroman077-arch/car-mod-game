@@ -116,6 +116,8 @@ func build(car_spec: Dictionary, config: Dictionary) -> Node3D:
 	_assign_materials(meshes)
 	if has_wheels:
 		_wheels_from_model()
+		for w in wheels:
+			Geo.merge_static(w.face)
 	_model_underglow(box)
 	apply_stance()
 	return root
