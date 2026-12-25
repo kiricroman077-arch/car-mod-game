@@ -213,6 +213,7 @@ uniform float gap_bumper_f = 1.8;
 uniform float gap_bumper_r = -1.8;
 uniform float rocker_y = 0.3;
 uniform int region_mode = 0;
+uniform int gaps_on = 1;
 uniform vec4 shape = vec4(0.7, 0.6, 0.05, 0.25);
 uniform float shape_r = 0.03;
 uniform float shape_slant = 0.0;
@@ -258,6 +259,7 @@ void fragment() {
 	float w = 0.0022;
 	bool side = abs(ln.z) > 0.35;
 	bool topf = ln.y > 0.3;
+	if (gaps_on == 0) { side = false; topf = false; }
 	if (side && lp.y > rocker_y && lp.y < belt_y - 0.005) {
 		gap = max(gap, 1.0 - smoothstep(w, w + fwidth(lp.x) * 1.5, abs(lp.x - gap_door_f)));
 		gap = max(gap, 1.0 - smoothstep(w, w + fwidth(lp.x) * 1.5, abs(lp.x - gap_door_r)));

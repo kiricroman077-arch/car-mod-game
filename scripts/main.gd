@@ -73,6 +73,9 @@ const MENU := [
 		["steering", "choice", "Steering wheel", ["Stock", "Racing"]],
 		["roll_cage", "toggle", "Roll cage"],
 	]],
+	["Model", [
+		["model_flip", "toggle", "Turn the car around (if it faces backwards)"],
+	]],
 	["Plate", [
 		["plate", "text", "Number plate"],
 		["race_number", "text", "Race number"],
@@ -80,9 +83,13 @@ const MENU := [
 ]
 ## settings that only change materials (no rebuild needed)
 const MATERIAL_KEYS := ["paint_color", "finish", "two_tone", "color2", "livery", "livery_color", "rim_color", "caliper_color", "lights_on", "head_tint", "window_tint"]
+## what works on imported models
+const MODEL_KEYS := ["paint_color", "finish", "rim", "rim_color", "rim_size", "rim_width", "offset", "tyre_profile", "stretch", "white_letters",
+	"ride_f", "ride_r", "camber_f", "camber_r", "brakes", "caliper_color", "underglow", "window_tint", "model_flip"]
+const WHEEL_KEYS := ["rim", "rim_color", "rim_size", "rim_width", "offset", "tyre_profile", "stretch", "white_letters", "camber_f", "camber_r", "brakes", "caliper_color"]
 const CAMERA_FOR := {"Wheels": "wheel", "Tyres": "wheel", "Brakes": "wheel", "Stance": "side", "Front": "front", "Rear": "rear", "Exhaust": "rear", "Interior": "interior", "Plate": "rear", "Hood & Roof": "top"}
 
-var cars := Cars.all()
+var cars := []
 var car_index := 0
 var configs := {}
 var builder: CarBuilder
@@ -111,8 +118,11 @@ var options_box: VBoxContainer
 var car_label: Label
 var car_sub: Label
 var fps_label: Label
-var cat_buttons := []
+var cat_buttons := {}
+var cat_grid: GridContainer
 var race_label: Label3D
+var car_prev: Button
+var car_next: Button
 
 # screenshot mode (used for automated testing)
 var shot_path := ""
@@ -129,11 +139,17 @@ func _ready() -> void:
 	var attrs := CameraAttributesPractical.new()
 	attrs.dof_blur_far_enabled = false
 	cam.attributes = attrs
+	cars = Cars.all()
+	for m in ModelCar.find_models():
+		cars.append(ModelCar.spec_for(m))
 	for c in cars:
-		configs[c.id] = CarBuilder.defaults(c)
+		configs[c.id] = _defaults(c)
 	_load()
 	_parse_args()
 	_build_ui()
+	if cars.size() < 2:
+		car_prev.visible = false
+		car_next.visible = false
 	_rebuild()
 	_select_category(category)
 	if shot_path != "":
@@ -168,19 +184,49 @@ func _parse_args() -> void:
 
 # ---------- car ----------
 
+func _defaults(c: Dictionary) -> Dictionary:
+	var d := CarBuilder.defaults(c)
+	d["model_flip"] = false
+	return d
+
+func is_model() -> bool:
+	return cars[car_index].has("model_path")
+
+func _option_allowed(key: String) -> bool:
+	if key == "model_flip":
+		return is_model()
+	if not is_model():
+		return true
+	if key in WHEEL_KEYS and builder and not (builder as ModelCar).has_wheels:
+		return false
+	return key in MODEL_KEYS
+
+func _visible_categories() -> Array:
+	var out := []
+	for i in MENU.size():
+		for opt in MENU[i][1]:
+			if _option_allowed(opt[0]):
+				out.append(i)
+				break
+	return out
+
 func cfg() -> Dictionary:
 	return configs[cars[car_index].id]
 
 func _rebuild() -> void:
 	if car_node:
 		car_node.queue_free()
-	builder = CarBuilder.new()
+	builder = ModelCar.new() if is_model() else CarBuilder.new()
 	car_node = builder.build(cars[car_index], cfg())
 	car_node.position.y = 0.06
 	turntable.add_child(car_node)
-	_race_number()
+	if not is_model():
+		_race_number()
 	car_label.text = cars[car_index].name
 	car_sub.text = cars[car_index].tagline
+	if is_model() and (builder as ModelCar).info != "":
+		car_sub.text = (builder as ModelCar).info
+	_build_categories()
 
 func _race_number() -> void:
 	if cfg().livery != "Race number":
@@ -249,7 +295,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		elif e.button_index == MOUSE_BUTTON_MIDDLE:
 			panning = e.pressed
 		elif e.button_index == MOUSE_BUTTON_WHEEL_UP and e.pressed:
-			goal_dist = maxf(1.4, goal_dist * 0.9)
+			goal_dist = maxf(0.3, goal_dist * 0.9)
 		elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN and e.pressed:
 			goal_dist = minf(11.0, goal_dist * 1.1)
 	elif e is InputEventMouseMotion:
@@ -275,7 +321,7 @@ func _view(vname: String, instant := false) -> void:
 		"rear": [-2.4, 0.18, 6.4, Vector3(-0.2, 0.6, 0)],
 		"wheel": [0.9, 0.05, 2.3, Vector3(1.35, 0.35, 0.8)],
 		"top": [0.8, 1.2, 6.0, Vector3(0, 0.6, 0)],
-		"interior": [1.4, 0.25, 1.9, Vector3(-0.1, 1.0, 0.0)],
+		"interior": [PI, 0.05, 0.32, Vector3(-0.28, 1.12, -0.33)],
 	}.get(vname)
 	if v == null:
 		return
@@ -337,8 +383,9 @@ func _build_ui() -> void:
 	root.add_child(head)
 	var prev := Button.new()
 	prev.text = "<"
-	prev.visible = cars.size() > 1
+	prev.visible = true
 	prev.pressed.connect(func(): _switch_car(-1))
+	car_prev = prev
 	head.add_child(prev)
 	var names := VBoxContainer.new()
 	names.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -353,24 +400,17 @@ func _build_ui() -> void:
 	names.add_child(car_sub)
 	var next := Button.new()
 	next.text = ">"
-	next.visible = cars.size() > 1
+	next.visible = true
 	next.pressed.connect(func(): _switch_car(1))
+	car_next = next
 	head.add_child(next)
 
 	# categories
-	var grid := GridContainer.new()
-	grid.columns = 3
-	grid.add_theme_constant_override("h_separation", 6)
-	grid.add_theme_constant_override("v_separation", 6)
-	root.add_child(grid)
-	for i in MENU.size():
-		var b := Button.new()
-		b.text = MENU[i][0]
-		b.toggle_mode = true
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.pressed.connect(_select_category.bind(i))
-		grid.add_child(b)
-		cat_buttons.append(b)
+	cat_grid = GridContainer.new()
+	cat_grid.columns = 3
+	cat_grid.add_theme_constant_override("h_separation", 6)
+	cat_grid.add_theme_constant_override("v_separation", 6)
+	root.add_child(cat_grid)
 
 	root.add_child(HSeparator.new())
 	var scroll := ScrollContainer.new()
@@ -428,9 +468,26 @@ func _build_ui() -> void:
 		views.visible = false
 		fps_label.visible = false
 
+func _build_categories() -> void:
+	if cat_grid == null:
+		return
+	for ch in cat_grid.get_children():
+		ch.queue_free()
+	cat_buttons.clear()
+	for i in _visible_categories():
+		var b := Button.new()
+		b.text = MENU[i][0]
+		b.toggle_mode = true
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(_select_category.bind(i))
+		cat_grid.add_child(b)
+		cat_buttons[i] = b
+
 func _select_category(i: int) -> void:
+	if not i in _visible_categories():
+		i = _visible_categories()[0]
 	category = i
-	for k in cat_buttons.size():
+	for k in cat_buttons:
 		cat_buttons[k].button_pressed = k == i
 	for c in options_box.get_children():
 		c.queue_free()
@@ -438,7 +495,8 @@ func _select_category(i: int) -> void:
 	if CAMERA_FOR.has(cat_name) and shot_path == "":
 		_view(CAMERA_FOR[cat_name])
 	for opt in MENU[i][1]:
-		options_box.add_child(_option_row(opt))
+		if _option_allowed(opt[0]):
+			options_box.add_child(_option_row(opt))
 
 func _option_row(opt: Array) -> Control:
 	var key: String = opt[0]
@@ -546,7 +604,7 @@ func _switch_car(d: int) -> void:
 	_save_later()
 
 func _reset_car() -> void:
-	configs[cars[car_index].id] = CarBuilder.defaults(cars[car_index])
+	configs[cars[car_index].id] = _defaults(cars[car_index])
 	_rebuild()
 	_select_category(category)
 	_save_later()
